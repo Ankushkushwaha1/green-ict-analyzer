@@ -1,13 +1,32 @@
+import re
+from html import escape
 from pathlib import Path
 
 import altair as alt
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="Green ICT Analyzer", page_icon="🌿", layout="wide")
+from energy import FIELDS, energy_use, saving_percent, suited_values
+from file_reader import read_rows, sample_csv, sample_docx
+from i18n import LANGUAGES, translator
+from value_finder import find_values
+
+# ---------- Language and form values ----------
+# The form lives in st.session_state, so a file can fill it and a language change keeps it.
+for field, (default, _, _) in FIELDS.items():
+    st.session_state[field] = st.session_state.get(field, default)
+st.session_state["lang"] = st.session_state.get("lang", "en")
+
+t = translator(st.session_state["lang"])
+st.set_page_config(page_title=t("app_title"), page_icon="🌿", layout="wide")
 
 # ---------- Styling helpers ----------
 css = (Path(__file__).parent / "assets" / "style.css").read_text(encoding="utf-8")
+# Streamlit's own words in the upload box are English only, so the style sheet swaps them.
+css += f':root{{ --browse:"{t("import_browse")}"; --drop:"{t("import_drop")}"; }}'
+if not t("app_title")[0].isascii():  # joined scripts need more height and no gaps between letters
+    css += ".stApp *{ letter-spacing:0 !important; } .card .lbl{ font-size:.88rem; }"
+    css += ".hero h1, .sec h2, .card .val{ line-height:1.35 !important; }"
 st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
 
 CLAY, MOSS = "#C2623A", "#4F7D3A"
@@ -32,15 +51,20 @@ def show(col, *args, **kwargs):
     col.markdown(card(*args, **kwargs), unsafe_allow_html=True)
 
 
+def number(field, place=st, **options):
+    """Number box for one value of the form."""
+    _, low, high = FIELDS[field]
+    return place.number_input(t(field), min_value=low, max_value=high, key=field, **options)
+
+
 # ---------- Hero ----------
 st.markdown(
-    """
+    f"""
 <div class="hero">
-  <span class="tag">Sustainable ICT</span>
-  <h1>Green Communication Networks<br>&amp; Carbon Footprint Analyzer</h1>
-  <p>Estimate how much electricity and CO&#8322; you can save by switching off routers,
-     enabling sleep mode and choosing efficient network technologies.</p>
-  <div class="pills"><span>📶 WiFi</span><span>📱 Mobile data</span><span>🖥️ Computer lab</span><span>🌍 Carbon</span></div>
+  <span class="tag">{t("hero_tag")}</span>
+  <h1>{escape(t("hero_title")).replace(chr(10), "<br>")}</h1>
+  <p>{t("hero_text")}</p>
+  <div class="pills"><span>📶 {t("pill_wifi")}</span><span>📱 {t("pill_mobile")}</span><span>🖥️ {t("pill_lab")}</span><span>🌍 {t("pill_carbon")}</span></div>
   <svg viewBox="0 0 200 200" fill="#C9D86B"><path d="M100 10C40 40 20 110 60 170c10 14 30 22 50 18 50-10 80-60 70-110-2-26-30-60-80-68zm-6 40c4 40 6 80-14 120-2 4-8 2-6-3 14-36 12-76 20-117z"/></svg>
 </div>
 """,
@@ -48,140 +72,238 @@ st.markdown(
 )
 
 # ---------- Sidebar ----------
-st.sidebar.markdown("## 🌿 Electricity")
-emission_factor = st.sidebar.number_input(
-    "Emission factor (kg CO2/kWh)", min_value=0.01, value=0.70, step=0.01
+st.sidebar.selectbox(
+    f"🌐 {t('language')}", list(LANGUAGES), format_func=lambda code: LANGUAGES[code]["name"], key="lang"
 )
 
-st.sidebar.markdown("## 📡 Network assumptions")
-wifi_intensity = st.sidebar.number_input("WiFi router power (Watts)", min_value=1.0, value=12.0)
-four_g_intensity = st.sidebar.number_input("4G intensity (kWh/GB)", min_value=0.0001, value=0.0200, format="%.4f")
-five_g_intensity = st.sidebar.number_input("5G intensity (kWh/GB)", min_value=0.0001, value=0.0100, format="%.4f")
-fibre_intensity = st.sidebar.number_input("Fibre intensity (kWh/GB)", min_value=0.0001, value=0.0050, format="%.4f")
+st.sidebar.markdown(f"## 🌿 {t('side_electricity')}")
+emission_factor = number("emission_factor", st.sidebar, step=0.01)
+
+st.sidebar.markdown(f"## 📡 {t('side_network')}")
+number("wifi_power", st.sidebar)
+number("four_g_intensity", st.sidebar, format="%.4f")
+number("five_g_intensity", st.sidebar, format="%.4f")
+number("fibre_intensity", st.sidebar, format="%.4f")
+
+
+# ---------- Values from a file ----------
+@st.cache_data(show_spinner=False)
+def read_plan(name, data):
+    return find_values(read_rows(name, data))
+
+
+@st.cache_data(show_spinner=False)
+def sample_files(lang):
+    return sample_csv(translator(lang)), sample_docx(translator(lang))
+
+
+def use_values(values, file_id):
+    """Button click: put the values from the file into the form."""
+    st.session_state.update(values)
+    st.session_state["filled_from"] = file_id
+
+
+def plain(value):
+    return f"{value:,.4f}".rstrip("0").rstrip(".")
+
+
+def as_text(text):
+    """Text from a file, so that signs like * or $ in it are shown and not used as formatting."""
+    return re.sub(r"([^\w\s])", r"\\\1", text)
+
+
+def show_plan(file):
+    """Show what was found in a file and what was worked out, with a button to use it."""
+    safe_name = as_text(file.name)
+    try:
+        plan = read_plan(file.name, file.getvalue())
+    except Exception:  # a damaged, protected or wrongly named file can fail in many ways
+        st.error(t("import_error", file=safe_name))
+        return
+    if not (plan.found or plan.targets or plan.has_actions):
+        st.warning(t("import_none", file=safe_name))
+        return
+
+    form = {field: st.session_state[field] for field in FIELDS}
+    given = {field: reading.value for field, reading in plan.found.items()}
+    targets = {area: reading.value for area, reading in plan.targets.items()}
+    values, reasons = suited_values(form, given, targets)
+
+    rows, kept = "", []
+    order = list(FIELDS)
+    order.insert(order.index("five_g_share") + 1, "fibre_share")
+    for field in order:
+        if field in plan.found:
+            number_shown, tone, source = given[field], "file", t("from_file")
+            why = f"“{escape(plan.found[field].line)}”"
+            if field in plan.repeated:
+                why += f"<br><b>{t('import_repeated')}</b>"
+        elif field in reasons:
+            key, details = reasons[field]
+            number_shown, tone, source = values[field], "plan", t("worked_out")
+            why = t(key, **{k: plain(v) for k, v in details.items() if v is not None})
+        else:
+            if field in FIELDS:
+                kept.append(f"{t(field)} = {plain(values[field])}")
+            continue
+        rows += (
+            f'<tr><td>{t(field)}</td><td class="n">{plain(number_shown)}</td>'
+            f'<td><span class="src {tone}">{source}</span></td><td>{why}</td></tr>'
+        )
+
+    st.markdown(f"**{t('import_found', file=safe_name, found=len(given), suited=len(reasons))}**")
+    st.markdown(
+        f'<div class="found"><table><tr><th>{t("col_item")}</th><th class="n">{t("col_value")}</th>'
+        f'<th>{t("col_source")}</th><th>{t("col_why")}</th></tr>{rows}</table></div>',
+        unsafe_allow_html=True,
+    )
+
+    if "all" in targets:
+        reached = saving_percent(values)
+        numbers = {"target": plain(targets["all"]), "saving": f"{reached:.1f}"}
+        if reached >= targets["all"]:
+            st.success(t("target_met", **numbers))
+        else:
+            st.warning(t("target_missed", **numbers))
+    shares = [given[f] for f in ("four_g_share", "five_g_share", "fibre_share") if f in given]
+    if len(shares) == 3 and abs(sum(shares) - 100) > 1 or sum(shares) > 100:
+        st.warning(t("import_shares", total=plain(sum(shares))))
+
+    st.button(t("import_apply"), type="primary", on_click=use_values, args=(values, file.file_id))
+    if st.session_state.get("filled_from") == file.file_id:
+        st.success(t("import_applied", file=safe_name))
+    if plan.unused:
+        with st.expander(t("import_unused", count=len(plan.unused)), expanded=len(plan.unused) <= 3):
+            st.markdown("\n".join(f"- {as_text(line)}" for line in plan.unused))
+    if kept:
+        st.caption(t("import_kept", items="; ".join(kept)))
+
+
+section("📄", t("import_title"), t("import_sub"))
+upload_col, sample_col = st.columns([1.7, 1])
+with upload_col:
+    uploaded = st.file_uploader(t("import_upload"), type=["csv", "docx", "doc"], key="plan_file")
+with sample_col:
+    st.markdown(t("import_sample"))
+    csv_file, word_file = sample_files(st.session_state["lang"])
+    csv_col, word_col = st.columns(2)
+    csv_col.download_button(f"⬇ {t('import_sample_csv')}", csv_file, "green-ict-sample.csv", width="stretch")
+    word_col.download_button(f"⬇ {t('import_sample_word')}", word_file, "green-ict-sample.docx", width="stretch")
+if uploaded:
+    show_plan(uploaded)
+
+# ---------- Calculation ----------
+form = {field: st.session_state[field] for field in FIELDS}
+use = energy_use(form)
+saved = {area: before - after for area, (before, after) in use.items()}
 
 # ---------- 1. WiFi ----------
-section(1, "WiFi Energy", "Router consumption from its rated power and operating hours.")
+section(1, t("wifi_title"), t("wifi_sub"))
 
-c1, c2, c3 = st.columns([1, 1, 1.2])
-with c1:
-    wifi_hours = st.number_input("Router operating hours per day", 1.0, 24.0, 12.0)
-with c2:
-    wifi_off_hours = st.number_input("Hours switched off per day", 0.0, 24.0, 2.0)
-
-wifi_before = wifi_intensity * wifi_hours / 1000
-wifi_after = wifi_intensity * (wifi_hours - min(wifi_off_hours, wifi_hours)) / 1000
-show(c3, "WiFi energy saved / day", f"{wifi_before - wifi_after:.3f}", "kWh", "good")
+c1, c2, c3, c4 = st.columns([1, 1, 1, 1.2])
+number("routers", c1)
+number("wifi_hours", c2)
+number("wifi_off_hours", c3)
+show(c4, t("wifi_saved"), f"{saved['wifi']:.3f}", "kWh", "good")
 
 # ---------- 2. Mobile ----------
-section(2, "Mobile Data Energy", "How the data is spread across 4G, 5G and fibre.")
+section(2, t("mobile_title"), t("mobile_sub"))
 
 m_left, m_right = st.columns([1.3, 1])
 with m_left:
-    mobile_data = st.number_input("Total data used per day (GB)", min_value=0.0, value=5.0)
-    four_g_share = st.slider("4G data percentage", 0, 100, 50)
-    five_g_share = st.slider("5G data percentage", 0, 100, 30)
+    number("mobile_data")
+    four_g_share = st.slider(t("four_g_share"), 0, 100, key="four_g_share")
+    five_g_share = st.slider(t("five_g_share"), 0, 100, key="five_g_share")
 
 fibre_share = 100 - four_g_share - five_g_share
 if fibre_share < 0:
-    st.warning("The combined 4G and 5G percentage cannot exceed 100%.")
+    st.warning(t("share_warning"))
     st.stop()
 
-mobile_before = mobile_data * four_g_intensity
-mobile_after = mobile_data * (
-    four_g_share / 100 * four_g_intensity
-    + five_g_share / 100 * five_g_intensity
-    + fibre_share / 100 * fibre_intensity
-)
-
 with m_right:
-    show(st, "Fibre share (auto)", f"{fibre_share}", "%", "gold")
+    show(st, t("fibre_share"), f"{fibre_share}", "%", "gold")
     st.write("")
-    show(st, "Network energy saved / day", f"{mobile_before - mobile_after:.3f}", "kWh", "good")
+    show(st, t("mobile_saved"), f"{saved['mobile']:.3f}", "kWh", "good")
 
-st.caption(
-    "Illustrative energy-intensity assumptions are used. Actual network energy varies "
-    "with traffic, coverage, equipment and infrastructure."
-)
+st.caption(t("mobile_note"))
 
 # ---------- 3. Lab ----------
-section(3, "College Computer Lab", "Active, idle and sleep-mode usage across the lab.")
+section(3, t("lab_title"), t("lab_sub"))
 
 col1, col2, col3 = st.columns(3)
 with col1:
-    computers = st.number_input("Number of computers", min_value=1, value=40)
-    computer_power = st.number_input("Power per computer (Watts)", min_value=1.0, value=120.0)
+    number("computers")
+    number("computer_power")
 with col2:
-    active_hours = st.number_input("Active hours per day", 0.0, 24.0, 6.0)
-    idle_hours = st.number_input("Idle hours per day", 0.0, 24.0, 2.0)
+    active_hours = number("active_hours")
+    idle_hours = number("idle_hours")
 with col3:
-    sleep_power = st.number_input("Sleep-mode power (Watts)", min_value=0.0, value=5.0)
-    sleep_hours = st.number_input("Hours using sleep mode", 0.0, 24.0, 2.0)
+    number("sleep_power")
+    sleep_hours = number("sleep_hours")
 
 if active_hours + idle_hours > 24 or sleep_hours > idle_hours:
-    st.error("Check the computer lab hours. Sleep hours cannot exceed idle hours, and active + idle cannot exceed 24.")
+    st.error(t("lab_error"))
     st.stop()
 
-lab_before = computers * computer_power * (active_hours + idle_hours) / 1000
-lab_after = computers * (
-    computer_power * active_hours
-    + computer_power * (idle_hours - sleep_hours)
-    + sleep_power * sleep_hours
-) / 1000
-
-show(st, "Computer lab energy saved / day", f"{lab_before - lab_after:.3f}", "kWh", "good")
+show(st, t("lab_saved"), f"{saved['lab']:.3f}", "kWh", "good")
 
 # ---------- 4. Overall ----------
-section(4, "Overall Energy & Carbon", "Combined results across all three areas.")
+section(4, t("total_title"), t("total_sub"))
 
-total_before = wifi_before + mobile_before + lab_before
-total_after = wifi_after + mobile_after + lab_after
+total_before = sum(before for before, _ in use.values())
+total_after = sum(after for _, after in use.values())
 energy_saved = total_before - total_after
-saving_percentage = (energy_saved / total_before * 100) if total_before > 0 else 0
 
 carbon_before = total_before * emission_factor
 carbon_after = total_after * emission_factor
 carbon_saved = carbon_before - carbon_after
 
 k1, k2, k3, k4 = st.columns(4)
-show(k1, "Original energy / day", f"{total_before:.2f}", "kWh", "warn")
-show(k2, "New energy / day", f"{total_after:.2f}", "kWh")
-show(k3, "Energy saved / day", f"{energy_saved:.2f}", "kWh", "good")
-show(k4, "Energy savings", f"{saving_percentage:.1f}", "%", "good")
+show(k1, t("energy_before"), f"{total_before:.2f}", "kWh", "warn")
+show(k2, t("energy_after"), f"{total_after:.2f}", "kWh")
+show(k3, t("energy_saved"), f"{energy_saved:.2f}", "kWh", "good")
+show(k4, t("energy_percent"), f"{saving_percent(form):.1f}", "%", "good")
 
 st.write("")
 e1, e2 = st.columns(2)
-show(e1, "Original carbon emissions", f"{carbon_before:.2f}", "kg CO₂ / day", "warn")
-show(e2, "Carbon after changes", f"{carbon_after:.2f}", "kg CO₂ / day", "good")
+show(e1, t("carbon_before"), f"{carbon_before:.2f}", t("kg_per_day"), "warn")
+show(e2, t("carbon_after"), f"{carbon_after:.2f}", t("kg_per_day"), "good")
 
 st.markdown(
     f'<div class="impact"><div class="big">🌱 {carbon_saved:.2f} kg</div>'
-    f'<div class="txt">of CO₂ avoided every day, about <b>{carbon_saved * 365:,.0f} kg</b> per year.</div></div>',
+    f'<div class="txt">{t("impact", kg=f"{carbon_saved * 365:,.0f}")}</div></div>',
     unsafe_allow_html=True,
 )
 
 # ---------- 5. Chart ----------
-section(5, "Energy Consumption Comparison", "Before vs after, per category (kWh per day).")
+section(5, t("chart_title"), t("chart_sub"))
 
+names = {"lab": t("chart_lab"), "mobile": t("chart_mobile"), "wifi": t("chart_wifi")}
+scenarios = [t("before"), t("after")]
 chart_df = pd.DataFrame(
-    {
-        "Category": ["WiFi", "Mobile Data", "Computer Lab"] * 2,
-        "Scenario": ["Before"] * 3 + ["After"] * 3,
-        "kWh": [wifi_before, mobile_before, lab_before, wifi_after, mobile_after, lab_after],
-    }
+    [
+        {"Category": names[area], "Scenario": scenario, "kWh": kwh}
+        for area in names
+        for scenario, kwh in zip(scenarios, use[area])
+    ]
 )
 chart = (
     alt.Chart(chart_df)
     .mark_bar(cornerRadiusTopLeft=6, cornerRadiusTopRight=6)
     .encode(
-        x=alt.X("Category:N", axis=alt.Axis(labelAngle=0, title=None, labelFontSize=13)),
-        xOffset="Scenario:N",
-        y=alt.Y("kWh:Q", title="kWh per day"),
+        x=alt.X("Category:N", sort=None, axis=alt.Axis(labelAngle=0, title=None, labelFontSize=13)),
+        xOffset=alt.XOffset("Scenario:N", sort=scenarios),
+        y=alt.Y("kWh:Q", title=t("chart_axis")),
         color=alt.Color(
             "Scenario:N",
-            scale=alt.Scale(domain=["Before", "After"], range=[CLAY, MOSS]),
+            scale=alt.Scale(domain=scenarios, range=[CLAY, MOSS]),
             legend=alt.Legend(orient="top", title=None),
         ),
-        tooltip=["Category", "Scenario", alt.Tooltip("kWh:Q", format=".3f")],
+        tooltip=[
+            alt.Tooltip("Category:N", title=" "),
+            alt.Tooltip("Scenario:N", title="  "),
+            alt.Tooltip("kWh:Q", format=".3f"),
+        ],
     )
     .properties(height=340)
     .configure_view(strokeWidth=0)
@@ -191,44 +313,34 @@ chart = (
 st.altair_chart(chart, width="stretch")
 
 # ---------- 6. Monthly / annual ----------
-section(6, "Monthly & Annual Savings", "Projected from the daily saving.")
+section(6, t("period_title"), t("period_sub"))
 
 a, b, c = st.columns(3)
-show(a, "Monthly energy savings", f"{energy_saved * 30:.2f}", "kWh", "good")
-show(b, "Annual energy savings", f"{energy_saved * 365:.2f}", "kWh", "good")
-show(c, "Annual carbon reduction", f"{carbon_saved * 365:.2f}", "kg CO₂", "gold")
+show(a, t("month_energy"), f"{energy_saved * 30:.2f}", "kWh", "good")
+show(b, t("year_energy"), f"{energy_saved * 365:.2f}", "kWh", "good")
+show(c, t("year_carbon"), f"{carbon_saved * 365:.2f}", "kg CO₂", "gold")
 
 # ---------- 7. Recommendations ----------
-section(7, "Green ICT Recommendations")
+section(7, t("tips_title"))
 
-tips = [
-    ("📶", "Switch off WiFi", "Turn routers off when they are not required."),
-    ("🖥️", "Use sleep mode", "Enable sleep on idle laboratory computers."),
-    ("🧵", "Prefer fibre", "Use energy-efficient fibre where appropriate."),
-    ("📊", "Measure, don't assume", "Pick network technology on measured efficiency, not generation alone."),
-    ("🔌", "Power down extras", "Shut down unused monitors and networking equipment."),
-    ("🔍", "Monitor regularly", "Track electricity consumption over time."),
-]
-for row in (tips[:3], tips[3:]):
-    cols = st.columns(3)
-    for col, (icon, title, text) in zip(cols, row):
+icons = ["📶", "🖥️", "🧵", "📊", "🔌", "🔍"]
+for first in (0, 3):
+    for i, col in enumerate(st.columns(3), start=first):
         col.markdown(
-            f'<div class="tip"><div class="ic">{icon}</div><div><b>{title}</b><br>{text}</div></div>',
+            f'<div class="tip"><div class="ic">{icons[i]}</div>'
+            f'<div><b>{t(f"tip{i + 1}_title")}</b><br>{t(f"tip{i + 1}_text")}</div></div>',
             unsafe_allow_html=True,
         )
     st.write("")
 
 # ---------- Conclusion ----------
 st.markdown(
-    """
+    f"""
 <div class="conclusion">
-  <h3>Project Conclusion</h3>
-  This project demonstrates how sustainable ICT practices can reduce electricity consumption
-  and carbon emissions. By calculating the energy requirements of WiFi routers, mobile networks
-  and computer laboratories, institutions can identify energy-saving opportunities and adopt
-  greener communication technologies.
+  <h3>{t("end_title")}</h3>
+  {t("end_text")}
 </div>
-<div class="footer">Green ICT Analyzer · Environmental Studies Project No. 60</div>
+<div class="footer">{t("footer")}</div>
 """,
     unsafe_allow_html=True,
 )

@@ -1,12 +1,15 @@
-@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=DM+Sans:wght@400;500;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=DM+Sans:wght@400;500;700&family=Noto+Sans+Devanagari:wght@400;500;700&family=Noto+Serif+Devanagari:wght@500;700&family=Noto+Sans+Bengali:wght@400;500;700&family=Noto+Serif+Bengali:wght@500;700&display=swap');
 
 :root{
   --forest:#1F3D2B; --moss:#4F7D3A; --leaf:#7FA650; --lime:#C9D86B;
   --cream:#F7F2E5; --sand:#EDE6D2; --bark:#5B4A36;
   --clay:#C2623A; --amber:#E0A63A; --ink:#22301E; --muted:#6B7560;
+  /* The Noto fonts are for Hindi, Nepali and Bengali */
+  --sans:'DM Sans','Noto Sans Devanagari','Noto Sans Bengali',sans-serif;
+  --serif:'Fraunces','Noto Serif Devanagari','Noto Serif Bengali',serif;
 }
-html, body, [class*="css"]{ font-family:'DM Sans',sans-serif; color:var(--ink); }
-h1,h2,h3,.serif{ font-family:'Fraunces',serif !important; color:var(--forest); letter-spacing:-0.01em; }
+html, body, [class*="css"]{ font-family:var(--sans); color:var(--ink); }
+h1,h2,h3,.serif{ font-family:var(--serif) !important; color:var(--forest); letter-spacing:-0.01em; }
 .stApp{
   background:
     radial-gradient(circle at 92% 4%, rgba(201,216,107,.35), transparent 38%),
@@ -44,7 +47,7 @@ section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] h3{ font-s
 .sec{ display:flex; align-items:center; gap:.9rem; margin:2.6rem 0 .3rem; }
 .sec .num{
   width:42px; height:42px; border-radius:50%; background:var(--moss); color:var(--cream);
-  display:grid; place-items:center; font-family:'Fraunces',serif; font-size:1.2rem; font-weight:700;
+  display:grid; place-items:center; font-family:var(--serif); font-size:1.2rem; font-weight:700;
   flex-shrink:0;
 }
 .sec h2{ margin:0; font-size:1.7rem; }
@@ -56,8 +59,8 @@ section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] h3{ font-s
   box-shadow:0 6px 18px -12px rgba(91,74,54,.45); height:100%;
 }
 .card .lbl{ font-size:.78rem; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); font-weight:700; }
-.card .val{ font-family:'Fraunces',serif; font-size:2rem; font-weight:700; color:var(--forest); line-height:1.15; margin-top:.25rem; }
-.card .unit{ font-size:.9rem; color:var(--muted); font-family:'DM Sans',sans-serif; font-weight:500; margin-left:.25rem; }
+.card .val{ font-family:var(--serif); font-size:2rem; font-weight:700; color:var(--forest); line-height:1.15; margin-top:.25rem; }
+.card .unit{ font-size:.9rem; color:var(--muted); font-family:var(--sans); font-weight:500; margin-left:.25rem; }
 .card.good{ border-top:5px solid var(--moss); }
 .card.warn{ border-top:5px solid var(--clay); }
 .card.gold{ border-top:5px solid var(--amber); }
@@ -69,13 +72,25 @@ section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] h3{ font-s
   padding:.9rem 1.1rem; color:var(--bark); font-size:.95rem;
 }
 
+/* Values found in a file */
+.found{ overflow-x:auto; background:#FFFDF6; border:1px solid #E3DAC0; border-radius:16px; margin:.2rem 0 1rem; }
+.found table{ width:100%; border-collapse:collapse; font-size:.93rem; margin:0; }
+.found th, .found td{ padding:.55rem .9rem; border:0; border-bottom:1px solid #EFE8D2; text-align:left; vertical-align:top; }
+.found tr:last-child td{ border-bottom:0; }
+.found th{ color:var(--muted); font-weight:700; background:#F6F0DD; }
+.found td:last-child{ color:var(--bark); min-width:15rem; }
+.found .n{ text-align:right; font-weight:700; color:var(--forest); white-space:nowrap; }
+.src{ display:inline-block; padding:.1rem .6rem; border-radius:999px; font-size:.8rem; font-weight:700; white-space:nowrap; }
+.src.file{ background:#DDE9D0; color:#2F5A33; }
+.src.plan{ background:#F8E6BF; color:#7A5410; }
+
 /* Big impact banner */
 .impact{
   border-radius:22px; padding:1.5rem 1.8rem; margin-top:1rem;
   background:linear-gradient(120deg,#C9D86B 0%,#9CC05A 100%); color:var(--forest);
   display:flex; align-items:center; gap:1.2rem;
 }
-.impact .big{ font-family:'Fraunces',serif; font-size:2.6rem; font-weight:700; line-height:1; }
+.impact .big{ font-family:var(--serif); font-size:2.6rem; font-weight:700; line-height:1; }
 .impact .txt{ font-size:1.05rem; }
 
 /* Tips */
@@ -97,3 +112,16 @@ div[data-testid="stNumberInput"] input{ background:#FFFDF6; border-radius:10px; 
 div[data-testid="stNumberInput"] label p, div[data-testid="stSlider"] label p{ font-weight:500; }
 div[data-baseweb="slider"] div[role="slider"]{ background:var(--moss) !important; }
 div[data-testid="stAlert"]{ border-radius:14px; }
+
+/* Phones: smaller title, so that long words fit in every language */
+@media (max-width:640px){
+  .hero{ padding:1.8rem 1.5rem; }
+  .hero h1{ font-size:1.75rem; }
+}
+
+/* Upload box: show the words of the chosen language (--browse and --drop come from app.py) */
+[data-testid="stFileUploaderDropzone"]{ background:#FFFDF6; border:1.5px dashed var(--leaf); }
+[data-testid="stFileUploaderDropzone"] button [data-testid="stMarkdownContainer"] p{ font-size:0; }
+[data-testid="stFileUploaderDropzone"] button [data-testid="stMarkdownContainer"] p::after{ content:var(--browse); font-size:.9rem; }
+[data-testid="stFileUploaderDropzoneInstructions"] span{ display:none; }
+[data-testid="stFileUploaderDropzoneInstructions"]::after{ content:var(--drop); color:var(--muted); font-size:.9rem; }
